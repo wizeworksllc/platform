@@ -3,7 +3,7 @@
 // On in development, with its dashboard at http://localhost:3100/_wizelens.
 // In production it runs only with WIZELENS_ENABLED=true (set in
 // k8s/apps/api-rest.yaml), and then it is SEND-ONLY: traces go to
-// WIZELENS_HUB (WizeLens Cloud) with WIZELENS_HUB_TOKEN, sampled by
+// WIZELENS_ENDPOINT (WizeLens Cloud) with WIZELENS_TOKEN, sampled by
 // WIZELENS_SAMPLE_RATE, and `/_wizelens` serves no dashboard or read API.
 // Off in tests and everywhere else: no hooks, no Prisma extension.
 //
@@ -16,14 +16,14 @@ import {
   createWizeLens,
   instrumentIoRedis,
   prismaExtension,
-  wizelensFastify,
+  wizeLensFastify,
 } from '@wizeworks/lens-node';
 import { env } from '../env.js';
 
 const development = env.NODE_ENV === 'development';
 const enabled = development || process.env.WIZELENS_ENABLED === 'true';
 
-export const wizelens = createWizeLens({ serviceName: 'api-rest', enabled });
+export const wizelens = createWizeLens({ service: 'api-rest', enabled });
 
 if (enabled) {
   (globalThis as { __wizelensPrisma?: unknown }).__wizelensPrisma = prismaExtension(wizelens, {
@@ -47,7 +47,7 @@ function onWizeLensAuth(caller: {
 }
 
 /** Fastify plugin. Register before every other plugin so its span wraps them all. */
-export const wizelensPlugin = wizelensFastify(wizelens);
+export const wizelensPlugin = wizeLensFastify(wizelens);
 
 /** The local dashboard and its API: kept out of the rate limit so its polling never starves the app. Development only. */
 export function isWizeLensPath(url: string): boolean {
