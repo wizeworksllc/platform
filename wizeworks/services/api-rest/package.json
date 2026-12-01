@@ -69,7 +69,7 @@
     "@wizeworksllc/inventory": "workspace:*",
     "@wizeworksllc/legal": "workspace:*",
     "@wizeworksllc/legal-templates": "workspace:*",
-    "@wizeworks/lens-node": "1.0.0-rc.1",
+    "@wizeworks/lens-node": "1.0.0-rc.2",
     "@wizeworksllc/links": "workspace:*",
     "@wizeworksllc/marketplace-schemas": "workspace:*",
     "@wizeworksllc/media": "workspace:*",

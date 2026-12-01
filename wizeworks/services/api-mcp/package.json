@@ -34,7 +34,7 @@
     "@wizeworksllc/funnels": "workspace:*",
     "@wizeworksllc/godaddy": "workspace:*",
     "@wizeworksllc/inventory": "workspace:*",
-    "@wizeworks/lens-node": "1.0.0-rc.1",
+    "@wizeworks/lens-node": "1.0.0-rc.2",
     "@wizeworksllc/links": "workspace:*",
     "@wizeworksllc/media": "workspace:*",
     "@wizeworksllc/registrar": "workspace:*",
