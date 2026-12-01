@@ -59,11 +59,11 @@ spec:
             # leaves the app running and untraced in the cloud rather than failing.
             - name: WIZELENS_ENABLED
               value: 'true'
-            - name: WIZELENS_HUB
+            - name: WIZELENS_ENDPOINT
               value: https://app.wizelens.com
             - name: WIZELENS_SAMPLE_RATE
               value: '0.25'
-            - name: WIZELENS_HUB_TOKEN
+            - name: WIZELENS_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: sparx-app-secrets

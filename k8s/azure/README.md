@@ -110,13 +110,13 @@ this platform does not use).
 
 ### WizeLens ingest keys
 
-The 12 Deployments in `k8s/apps` send traces to WizeLens Cloud (`app.wizelens.com`),
+The five traced Deployments in `k8s/apps` (api-rest, api-graphql, api-mcp, mcp-site, site) send traces to WizeLens Cloud (`app.wizelens.com`),
 send-only: with `NODE_ENV=production` the add-on serves no dashboard or read API.
 Each app has its own ingest key (`wl_ik_…`), so one can be revoked without the
 others and no key carries more than one pod set's traffic (the cloud caps each
 key at 1200 calls a minute, and every pod sends once a second). The vault name is
 `wizelens-key-<app>`, which the release turns into `WIZELENS_KEY_<APP>`; each
-Deployment maps its own key to `WIZELENS_HUB_TOKEN`:
+Deployment maps its own key to `WIZELENS_TOKEN`:
 
 ```bash
 az keyvault secret set --vault-name kv-sparx-prod-cus --name wizelens-key-api-rest --value <wl_ik_…>
