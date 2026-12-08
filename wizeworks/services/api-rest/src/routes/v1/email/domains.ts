@@ -2,7 +2,7 @@
 //
 //   GET    /v1/email/domains              → list
 //   POST   /v1/email/domains              → make it at the default email provider
-//   GET    /v1/email/domains/:id          → fetch one (incl. dns_records)
+//   GET    /v1/email/domains/:id          → fetch one (incl. dns_records, movable)
 //   POST   /v1/email/domains/:id/verify   → re-check DNS, flip state
 //   POST   /v1/email/domains/:id/move     → move it to the default email provider
 //   POST   /v1/email/domains/:id/default  → make default sender FOR THIS SITE
@@ -11,6 +11,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { domainService } from '@wizeworksllc/email-platform';
+import { defaultProviderName } from '@wizeworksllc/email/provider';
 import { ok, paged } from '@wizeworksllc/api-core/envelope';
 import { requireRole } from '@wizeworksllc/api-core/auth';
 import { requireEmailModule, toEmailContext } from '../../../lib/email-context.js';
@@ -43,7 +44,9 @@ const emailDomainRoutes: FastifyPluginAsync = (app) => {
     await requireEmailModule(request);
     const { id } = PathId.parse(request.params);
     const domain = await domainService.get(toEmailContext(request), id);
-    return ok(domain);
+    // `movable`: held by a provider other than the default, so the console
+    // offers to move it (POST /v1/email/domains/:id/move).
+    return ok({ ...domain, movable: domain.provider !== defaultProviderName() });
   });
 
   app.post('/v1/email/domains', async (request, reply) => {

@@ -8,7 +8,6 @@ import {
   type DomainRef,
   type EmailProviderAdapter,
   type ProviderDomain,
-  type SendingRegion,
 } from '@wizeworksllc/email/provider';
 
 import { EmailProviderError } from '../errors';
@@ -39,7 +38,7 @@ export function refOf(row: SendingDomain): DomainRef {
   return {
     providerDomainId: row.providerDomainId ?? row.domain,
     domain: row.domain,
-    region: (row.region === 'eu' ? 'eu' : 'us') as SendingRegion,
+    region: row.region === 'eu' ? 'eu' : 'us',
   };
 }
 
