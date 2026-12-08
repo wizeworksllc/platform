@@ -17,6 +17,7 @@ import Fastify, {
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import { EXPOSED_RESPONSE_HEADERS } from './lib/exposed-headers.js';
+import { ProviderError } from '@wizeworksllc/email/provider';
 import { replyToProviderError } from './lib/email-provider-reply.js';
 import { wizelensPlugin } from './lib/wizelens.js';
 import { TRUSTED_PROXIES } from '@wizeworksllc/client-ip';
@@ -633,6 +634,11 @@ function emailErrorMapper(
     return reply.code(409).send(body);
   }
   if (err instanceof EmailProviderError) return replyToProviderError(err, request, reply);
+  // A provider adapter's own error, from a path that skips the email services
+  // (a direct send): the same answer.
+  if (err instanceof ProviderError) {
+    return replyToProviderError(EmailProviderError.from(err), request, reply);
+  }
   return undefined;
 }
 

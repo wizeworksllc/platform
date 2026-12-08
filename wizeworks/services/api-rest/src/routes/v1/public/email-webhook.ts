@@ -1,80 +1,124 @@
-// Mailgun delivery/engagement webhook receiver (public — the HMAC signature is
-// the auth, Mailgun sends no bearer token). Lives under /v1/public/ so the
-// auth plugin treats it as unauthenticated.
+// Email provider webhook receiver (public — the provider's signature is the
+// auth; providers send no bearer token). Lives under /v1/public/ so the auth
+// plugin treats it as unauthenticated.
 //
-//   POST /v1/public/email/mailgun-webhook
+//   POST /v1/public/email/webhooks/:provider   (resend, mailgun, ...)
+//   POST /v1/public/email/mailgun-webhook      (the old Mailgun URL, kept so
+//                                               the Mailgun setup needs no change)
 //
-// Mailgun posts { signature: {timestamp, token, signature}, "event-data": {...} }.
-// We verify the signature against MAILGUN_WEBHOOK_SIGNING_KEY, then hand
-// the event-data to webhookService.ingest (which attributes it to a tenant via
-// the `tenant_id` user variable and writes EmailEvent / EmailSuppression).
+// The provider's adapter checks the signature against the RAW body (re-encoded
+// JSON does not match a signature) and turns the payload into our own events:
+//   • email events → webhookService.ingest (EmailEvent / EmailSuppression), then
+//     the CRM platform event
+//   • domain events → domainService.applyProviderUpdate (Resend reports a DNS
+//     check later, this way), then the "domain verified" email
 //
-// Always 200 on a valid signature — even for events we can't attribute or don't
-// track — so Mailgun doesn't retry. 406 on a bad signature.
+// 200 for any correctly signed request, even with events we cannot attribute,
+// so the provider does not retry. 403 for a bad signature; 404 for a provider
+// we do not have.
 
 import crypto from 'node:crypto';
 
-import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
-import { webhookService } from '@wizeworksllc/email-platform';
+import type { FastifyBaseLogger, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { domainService, webhookService } from '@wizeworksllc/email-platform';
+import {
+  getProvider,
+  type EmailProviderAdapter,
+  type NormalizedDomainEvent,
+  type NormalizedEmailEvent,
+} from '@wizeworksllc/email';
 import { publishPlatformEvent } from '@wizeworksllc/crm';
 import { ok } from '@wizeworksllc/api-core/envelope';
-import { ApiError } from '@wizeworksllc/api-core/errors';
 
-const WebhookBody = z.object({
-  signature: z.object({
-    timestamp: z.string(),
-    token: z.string(),
-    signature: z.string(),
-  }),
-  'event-data': z.record(z.string(), z.unknown()),
-});
+import { noticeDomainVerified } from '../../../lib/email-domain-notice.js';
 
-const emailWebhookRoutes: FastifyPluginAsync = (app) => {
-  app.post('/v1/public/email/mailgun-webhook', async (request) => {
-    const body = WebhookBody.parse(request.body);
+function adapterNamed(name: string): EmailProviderAdapter | null {
+  try {
+    return getProvider(name);
+  } catch {
+    return null;
+  }
+}
 
-    const signingKey = process.env.MAILGUN_WEBHOOK_SIGNING_KEY;
-    if (signingKey) {
-      const valid = webhookService.verifyMailgunSignature(body.signature, signingKey);
-      if (!valid) {
-        // Reject — do not process. 406 is what Mailgun expects for a rejected
-        // (non-retriable) webhook.
-        throw new ApiError('FORBIDDEN', 'Invalid Mailgun webhook signature.');
-      }
-    } else {
-      request.log.warn(
-        'MAILGUN_WEBHOOK_SIGNING_KEY unset: accepting webhook without verification (dev only)'
-      );
-    }
+async function ingestEmail(provider: string, event: NormalizedEmailEvent): Promise<boolean> {
+  const result = await webhookService.ingest(provider, event);
+  // Surface the engagement/unsubscribe signal to the in-process CRM consumers
+  // (this service runs them). Published post-ingest so the EmailEvent and
+  // EmailSuppression rows are already committed.
+  if (result.platformEvent && result.tenantId) {
+    const pe = result.platformEvent;
+    await publishPlatformEvent({
+      id: crypto.randomUUID(),
+      topic: pe.topic,
+      tenantId: result.tenantId,
+      occurredAt: new Date(pe.occurredAt),
+      payload: {
+        ...(pe.customerId ? { customerId: pe.customerId } : {}),
+        email: pe.email,
+        messageId: pe.messageId,
+        ...(pe.broadcastId ? { campaignId: pe.broadcastId } : {}),
+      },
+    });
+  }
+  return result.handled;
+}
 
-    const result = await webhookService.ingest(body['event-data']);
-
-    // Surface the engagement/unsubscribe signal to the in-process CRM consumers
-    // (this service runs them). They append the activity row and, on unsubscribe,
-    // flip do-not-contact + re-evaluate segments. Published post-ingest so the
-    // EmailEvent/EmailSuppression rows are already committed.
-    if (result.platformEvent && result.tenantId) {
-      const pe = result.platformEvent;
-      await publishPlatformEvent({
-        id: crypto.randomUUID(),
-        topic: pe.topic,
-        tenantId: result.tenantId,
-        occurredAt: new Date(pe.occurredAt),
-        payload: {
-          ...(pe.customerId ? { customerId: pe.customerId } : {}),
-          email: pe.email,
-          messageId: pe.messageId,
-          ...(pe.broadcastId ? { campaignId: pe.broadcastId } : {}),
-        },
-      });
-    }
-
-    request.log.info({ result }, 'mailgun webhook ingested');
-    return ok(result);
+async function ingestDomain(
+  log: FastifyBaseLogger,
+  provider: string,
+  event: NormalizedDomainEvent
+): Promise<boolean> {
+  const applied = await domainService.applyProviderUpdate({
+    provider,
+    providerDomainId: event.providerDomainId,
+    state: event.state,
+    ...(event.records ? { records: event.records } : {}),
   });
+  if (applied?.becameVerified) {
+    await noticeDomainVerified(log, applied.row.tenantId, applied.row.domain);
+  }
+  return applied !== null;
+}
 
-  return Promise.resolve();
+async function receive(provider: string, request: FastifyRequest, reply: FastifyReply) {
+  const adapter = adapterNamed(provider);
+  if (!adapter) return reply.code(404).send({ error: 'unknown email provider' });
+
+  const rawBody = request.body instanceof Buffer ? request.body.toString('utf8') : '';
+  if (!adapter.webhooks.verify({ rawBody, headers: request.headers })) {
+    request.log.warn({ provider }, 'email webhook: signature verification failed');
+    return reply.code(403).send({ error: 'invalid signature' });
+  }
+
+  let handled = 0;
+  for (const event of adapter.webhooks.parse(rawBody)) {
+    const done =
+      event.kind === 'email'
+        ? await ingestEmail(provider, event)
+        : await ingestDomain(request.log, provider, event);
+    if (done) handled++;
+  }
+  request.log.info({ provider, handled }, 'email webhook ingested');
+  return ok({ handled });
+}
+
+// eslint-disable-next-line @typescript-eslint/require-await -- FastifyPluginAsync signature
+const emailWebhookRoutes: FastifyPluginAsync = async (app) => {
+  // Raw bytes for signature verification, scoped to this encapsulated plugin.
+  app.addContentTypeParser(
+    'application/json',
+    { parseAs: 'buffer' },
+    (_req, body: Buffer, done) => {
+      done(null, body);
+    }
+  );
+
+  app.post('/v1/public/email/webhooks/:provider', (request, reply) =>
+    receive((request.params as { provider: string }).provider.toLowerCase(), request, reply)
+  );
+  app.post('/v1/public/email/mailgun-webhook', (request, reply) =>
+    receive('mailgun', request, reply)
+  );
 };
 
 export default emailWebhookRoutes;
