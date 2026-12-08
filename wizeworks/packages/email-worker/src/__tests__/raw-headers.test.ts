@@ -16,15 +16,19 @@ vi.mock('@wizeworksllc/db', () => ({
 // suite does not need: a raw send is delivered as drawn.
 vi.mock('@wizeworksllc/email', () => ({
   defaultBrand: {},
-  MailgunParameterError: class extends Error {},
-  PostalParameterError: class extends Error {},
+  ProviderError: class extends Error {},
   renderTemplate: vi.fn(),
   senderDomainOf: () => 'sparx.email',
-  getEmailProvider: () => ({
+  platformDomains: () => ['sparx.email'],
+  defaultProviderName: () => 'test',
+  getProvider: () => ({
     name: 'test',
-    send: (email: unknown) => {
-      sent.push(email);
-      return Promise.resolve({ id: 'msg-1', provider: 'test', acceptedAt: '' });
+    sender: {
+      name: 'test',
+      send: (email: unknown) => {
+        sent.push(email);
+        return Promise.resolve({ id: 'msg-1', provider: 'test', acceptedAt: '' });
+      },
     },
   }),
 }));

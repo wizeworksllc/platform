@@ -23,9 +23,10 @@ const recordAccepted = vi.fn();
 vi.mock('@wizeworksllc/db', () => ({ prisma: { tenant: { findUnique } } }));
 vi.mock('@wizeworksllc/email', () => ({
   defaultBrand: {},
-  getEmailProvider: () => ({ send }),
-  MailgunParameterError: class extends Error {},
-  PostalParameterError: class extends Error {},
+  getProvider: () => ({ name: 'test', sender: { name: 'test', send } }),
+  defaultProviderName: () => 'test',
+  platformDomains: () => ['sparx.email'],
+  ProviderError: class extends Error {},
   renderTemplate,
   senderDomainOf: () => 'sparx.email',
 }));

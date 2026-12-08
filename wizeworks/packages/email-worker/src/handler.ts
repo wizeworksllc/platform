@@ -4,35 +4,22 @@
 // Flow:
 //   1. Validate the parsed event shape with zod against TemplateSend.
 //   2. renderTemplate(input) from @wizeworksllc/email — returns html + plaintext.
-//   3. getEmailProvider().send(rendered) — console or Postal depending on
-//      SPARX_EMAIL_PROVIDER + POSTAL_API_KEY (selection happens inside
-//      @wizeworksllc/email's providers/index.ts).
+//   3. deliver(rendered) — the email provider adapter that holds the From
+//      domain, else the default (SPARX_EMAIL_PROVIDER); see deliver.ts.
 //
 // Failure model — three categories:
 //   - Unknown template id / zod parse failure
 //       → outcome.status = 'rejected', ack the message, no retry.
 //   - Provider rejects (4xx / suppressed / parameter error)
 //       → outcome.status = 'rejected', ack, no retry.
-//   - Provider transient (5xx / network / Postal down)
+//   - Provider transient (5xx / network / provider down)
 //       → throw, caller nacks and Pub/Sub redelivers.
 
 import type { Logger } from 'pino';
 import { z } from 'zod';
 import { prisma } from '@wizeworksllc/db';
-import {
-  defaultBrand,
-  getEmailProvider,
-  MailgunParameterError,
-  PostalParameterError,
-  renderTemplate,
-  senderDomainOf,
-} from '@wizeworksllc/email';
-import {
-  analyticsService,
-  brandService,
-  domainService,
-  settingsService,
-} from '@wizeworksllc/email-platform';
+import { defaultBrand, ProviderError, renderTemplate } from '@wizeworksllc/email';
+import { analyticsService, brandService, settingsService } from '@wizeworksllc/email-platform';
 import { appOrigin } from '@wizeworksllc/links/server';
 import {
   platformBrandIdentity,
@@ -46,6 +33,7 @@ import {
 // and for the four templates it silently dropped before it had a test.
 import { TemplateSendSchema, Variables } from './template-schema.js';
 import { asTheBusiness } from './send-as.js';
+import { deliver } from './deliver.js';
 
 // Pre-rendered "raw" send — used by broadcasts (render once, send to many) and
 // authored-template sends. The body is already HTML/text; the worker delivers
@@ -87,7 +75,7 @@ export type EmailSendEvent = z.infer<typeof EmailSendEvent>;
 
 export interface HandleOutcome {
   status: 'sent' | 'rejected';
-  /** Provider's external id (Postal message id, or `con_*` in dev). */
+  /** Provider's external id (Resend / Mailgun message id, or `con_*` in dev). */
   messageId: string;
   recipient: string;
   errorMessage?: string;
@@ -286,34 +274,27 @@ export async function handle(event: EmailSendEvent, logger: Logger): Promise<Han
     // the webhook receiver can attribute delivery/engagement events. property_id
     // (docs/49 Phase 7) joins the engagement back to the SITE the send was on
     // behalf of, so EmailEvent analytics break down per site; absent → tenant-wide.
+    // deliver() picks the provider and makes sure the From is one it can sign.
     const propertyId = data.propertyId ?? null;
-    // Relay through the tenant's OWN domain when the `From` uses one they have
-    // verified, so the message is signed by a key that matches the address they
-    // are sending as. Best-effort: a lookup failure sends through the platform
-    // domain rather than not sending, which is the pre-existing behavior.
-    let senderDomain: string | null = null;
-    try {
-      if (hasTenant) {
-        senderDomain = await domainService.signingDomainFor(
-          { tenantId: event.tenantId },
-          senderDomainOf(rendered.from)
-        );
-      }
-    } catch (domainErr) {
-      childLog.warn({ err: domainErr }, 'sending-domain lookup failed: relaying via the default');
-    }
-    const result = await getEmailProvider().send({
-      ...rendered,
-      ...(senderDomain ? { senderDomain } : {}),
-      variables: {
-        ...data.variables,
-        ...(hasTenant ? { tenant_id: event.tenantId } : {}),
-        ...(propertyId ? { property_id: propertyId } : {}),
+    const result = await deliver(
+      {
+        email: {
+          ...rendered,
+          variables: {
+            ...data.variables,
+            ...(hasTenant ? { tenant_id: event.tenantId } : {}),
+            ...(propertyId ? { property_id: propertyId } : {}),
+          },
+        },
+        tenantId: event.tenantId,
+        platformFrom: platformFrom(identity, defaultRawFrom()),
+        occurredAt: event.occurredAt,
       },
-    });
+      childLog
+    );
 
     // Record the provider ACCEPTANCE synchronously — the /messages call returned an id,
-    // which is exactly what Mailgun's `accepted` webhook reports, but known now and
+    // which is exactly what the provider's `accepted` webhook reports, but known now and
     // independent of whether that webhook ever reaches us. This is what makes send stats
     // (`get_email_stats`) reliable; the webhook still supplies delivered/opened/clicked.
     // BEST-EFFORT: a bookkeeping failure must never fail (and re-deliver) a sent email.
@@ -353,16 +334,16 @@ export async function handle(event: EmailSendEvent, logger: Logger): Promise<Han
 }
 
 /** The platform's configured sending identity, before the per-brand name is put
- *  in front of it (`platformFrom`). One Mailgun domain serves both brands, so
+ *  in front of it (`platformFrom`). One platform domain serves both brands, so
  *  the ADDRESS is shared by construction and only the display name varies. */
 function defaultRawFrom(): string {
   return process.env.SPARX_EMAIL_FROM ?? 'sparx <noreply@sparx.email>';
 }
 
 function isPermanent(err: unknown): boolean {
-  // Provider-typed parameter-error classes — retrying won't help. Console
-  // provider can't fail with anything that isn't a code bug (which we
-  // WANT to surface, not silently ack), so only explicit provider
-  // rejections count as permanent here.
-  return err instanceof MailgunParameterError || err instanceof PostalParameterError;
+  // A provider refusal (bad input, plan limit, unknown domain) — retrying won't
+  // help. The console provider can't fail with anything that isn't a code bug
+  // (which we WANT to surface, not silently ack), and an outage or rate limit
+  // is transient, so only a permanent ProviderError counts here.
+  return err instanceof ProviderError && err.permanent;
 }
