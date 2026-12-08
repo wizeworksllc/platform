@@ -11,11 +11,13 @@ import { randomUUID } from 'node:crypto';
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
+  type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import { EXPOSED_RESPONSE_HEADERS } from './lib/exposed-headers.js';
+import { replyToProviderError } from './lib/email-provider-reply.js';
 import { wizelensPlugin } from './lib/wizelens.js';
 import { TRUSTED_PROXIES } from '@wizeworksllc/client-ip';
 import { CrmConflictError, CrmNotFoundError, CrmValidationError } from '@wizeworksllc/crm';
@@ -586,11 +588,11 @@ function inventoryErrorMapper(
   return undefined;
 }
 
-// Email-platform service-layer errors — same envelope vocabulary as CRM, with
-// PROVIDER_ERROR (→ 502) for Mailgun admin failures the tenant should see.
+// Email-platform service-layer errors — same envelope vocabulary as CRM.
+// Provider failures are answered by replyToProviderError (422 / 429 / 503).
 function emailErrorMapper(
   err: unknown,
-  request: { id: string },
+  request: FastifyRequest,
   reply: FastifyReply
 ): FastifyReply | undefined {
   const requestId = request.id;
@@ -630,18 +632,7 @@ function emailErrorMapper(
     };
     return reply.code(409).send(body);
   }
-  if (err instanceof EmailProviderError) {
-    const body: ErrorEnvelope = {
-      success: false,
-      error: {
-        code: 'PROVIDER_ERROR',
-        message: err.message,
-        details: { provider: err.provider, ...(err.status ? { status: err.status } : {}) },
-        request_id: requestId,
-      },
-    };
-    return reply.code(502).send(body);
-  }
+  if (err instanceof EmailProviderError) return replyToProviderError(err, request, reply);
   return undefined;
 }
 

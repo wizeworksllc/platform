@@ -34,15 +34,24 @@ function mapState(mailgunState: string): string {
   }
 }
 
+// Every failure of a provider call becomes an EmailProviderError with a kind:
+// a 4xx is sorted by its status and text, and anything else (5xx, network)
+// is `unavailable`, so the API never answers with a bare 500 or 502.
 async function provider<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof MailgunAdminError) {
-      throw new EmailProviderError('mailgun', err.message, err.status);
-    }
-    throw err;
+    throw toProviderError(err);
   }
+}
+
+function toProviderError(err: unknown): EmailProviderError {
+  if (err instanceof EmailProviderError) return err;
+  if (err instanceof MailgunAdminError) {
+    return new EmailProviderError('mailgun', err.message, err.status);
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return new EmailProviderError('mailgun', message, undefined, 'unavailable');
 }
 
 export interface ListDomainsQuery {
@@ -216,13 +225,8 @@ export async function remove(ctx: ServiceContext, id: string): Promise<void> {
   try {
     await getMailgunDomainAdmin().deleteDomain(existing.domain);
   } catch (err) {
-    if (!(err instanceof MailgunAdminError) || err.status !== 404) {
-      // Transient/unexpected — surface so the caller can retry.
-      if (err instanceof MailgunAdminError) {
-        throw new EmailProviderError('mailgun', err.message, err.status);
-      }
-      throw err;
-    }
+    // Anything but "already gone" is surfaced so the caller can retry.
+    if (!(err instanceof MailgunAdminError) || err.status !== 404) throw toProviderError(err);
   }
 
   await withTenant(ctx, async (tx) => {

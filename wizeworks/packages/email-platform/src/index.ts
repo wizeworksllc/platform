@@ -7,12 +7,14 @@
 
 export * from './services/index';
 export * from './events';
-export type { ServiceContext, NotFoundError, ValidationError } from './errors';
+export type { ServiceContext, NotFoundError, ValidationError, ProviderFailureKind } from './errors';
 export {
   EmailNotFoundError,
   EmailValidationError,
   EmailConflictError,
   EmailProviderError,
+  classifyProviderFailure,
+  providerMessage,
 } from './errors';
 
 // MCP — the tool array the MCP server publishes (mirrors crmMcpTools).
