@@ -1,46 +1,38 @@
-import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import type { NormalizedEmailEvent } from '@wizeworksllc/email/provider';
 
-import { verifyMailgunSignature, ingest } from '../src/services/webhook-service';
+import { ingest } from '../src/services/webhook-service';
 
-describe('verifyMailgunSignature', () => {
-  const key = 'test-signing-key';
-  const timestamp = '1700000000';
-  const token = 'abc123';
-  const good = createHmac('sha256', key)
-    .update(timestamp + token)
-    .digest('hex');
-
-  it('accepts a correctly-signed payload', () => {
-    expect(verifyMailgunSignature({ timestamp, token, signature: good }, key)).toBe(true);
-  });
-
-  it('rejects a tampered signature', () => {
-    expect(verifyMailgunSignature({ timestamp, token, signature: 'deadbeef' }, key)).toBe(false);
-  });
-
-  it('rejects the wrong signing key', () => {
-    expect(verifyMailgunSignature({ timestamp, token, signature: good }, 'other-key')).toBe(false);
-  });
-
-  it('rejects missing fields', () => {
-    expect(verifyMailgunSignature({ timestamp: '', token, signature: good }, key)).toBe(false);
-  });
-});
+function event(over: Partial<NormalizedEmailEvent>): NormalizedEmailEvent {
+  return {
+    kind: 'email',
+    type: 'delivered',
+    messageId: 'm1',
+    recipient: 'a@b.com',
+    variables: {},
+    reason: null,
+    occurredAt: new Date('2026-12-07T00:00:00Z'),
+    raw: {},
+    ...over,
+  };
+}
 
 describe('ingest attribution short-circuits (no DB)', () => {
-  it('drops events it does not track', async () => {
-    const result = await ingest({ event: 'list_member_uploaded' });
-    expect(result).toEqual({ handled: false, reason: 'unknown_event' });
-  });
-
   it('drops trackable events with no tenant attribution', async () => {
-    const result = await ingest({ event: 'delivered', recipient: 'a@b.com', 'user-variables': {} });
+    const result = await ingest('resend', event({ type: 'delivered' }));
     expect(result).toEqual({ handled: false, reason: 'no_tenant', type: 'delivered' });
   });
 
-  it('maps a permanent failure to a bounce (still needs a tenant to persist)', async () => {
-    const result = await ingest({ event: 'failed', severity: 'permanent', 'user-variables': {} });
+  it('keeps the type of an unattributed bounce', async () => {
+    const result = await ingest('mailgun', event({ type: 'bounced' }));
     expect(result).toEqual({ handled: false, reason: 'no_tenant', type: 'bounced' });
+  });
+
+  it('does not store the provider accepted event (the worker already did)', async () => {
+    const result = await ingest(
+      'resend',
+      event({ type: 'accepted', variables: { tenant_id: 't1' } })
+    );
+    expect(result).toEqual({ handled: true, tenantId: 't1', type: 'accepted' });
   });
 });
