@@ -1,21 +1,21 @@
-// Email sending domains — provision in Mailgun, show DNS records, verify.
+// Email sending domains — made at the email provider, show DNS records, verify.
 //
 //   GET    /v1/email/domains              → list
-//   POST   /v1/email/domains              → provision (Mailgun POST /v4/domains)
-//   GET    /v1/email/domains/:id          → fetch one (incl. dns_records)
+//   POST   /v1/email/domains              → make it at the default email provider
+//   GET    /v1/email/domains/:id          → fetch one (incl. dns_records, movable)
 //   POST   /v1/email/domains/:id/verify   → re-check DNS, flip state
+//   POST   /v1/email/domains/:id/move     → move it to the default email provider
 //   POST   /v1/email/domains/:id/default  → make default sender FOR THIS SITE
 //   DELETE /v1/email/domains/:id          → remove
 
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { domainService } from '@wizeworksllc/email-platform';
+import { defaultProviderName } from '@wizeworksllc/email/provider';
 import { ok, paged } from '@wizeworksllc/api-core/envelope';
 import { requireRole } from '@wizeworksllc/api-core/auth';
-import { publish } from '@wizeworksllc/api-core/pubsub';
-import { prisma } from '@wizeworksllc/db';
-import { appOrigin } from '@wizeworksllc/links/server';
 import { requireEmailModule, toEmailContext } from '../../../lib/email-context.js';
+import { noticeDomainVerified } from '../../../lib/email-domain-notice.js';
 import { resolvePropertyId } from '../../../lib/property.js';
 
 const PathId = z.object({ id: z.string().uuid() });
@@ -44,7 +44,9 @@ const emailDomainRoutes: FastifyPluginAsync = (app) => {
     await requireEmailModule(request);
     const { id } = PathId.parse(request.params);
     const domain = await domainService.get(toEmailContext(request), id);
-    return ok(domain);
+    // `movable`: held by a provider other than the default, so the console
+    // offers to move it (POST /v1/email/domains/:id/move).
+    return ok({ ...domain, movable: domain.provider !== defaultProviderName() });
   });
 
   app.post('/v1/email/domains', async (request, reply) => {
@@ -65,27 +67,18 @@ const emailDomainRoutes: FastifyPluginAsync = (app) => {
     const before = await domainService.get(ctx, id);
     const domain = await domainService.verify(ctx, id);
     if (before.state !== 'verified' && domain.state === 'verified') {
-      try {
-        // `platformBrand` rides the SAME read the address does — the link in
-        // this email must land on the console the recipient actually uses.
-        const tenant = await prisma.tenant.findUnique({
-          where: { id: ctx.tenantId },
-          select: { email: true, platformBrand: true },
-        });
-        if (tenant?.email) {
-          await publish(request.log, 'email.send', ctx.tenantId, null, {
-            to: tenant.email,
-            template: 'email-domain-verified',
-            props: {
-              domainName: domain.domain,
-              dashboardUrl: appOrigin(tenant.platformBrand),
-            },
-          });
-        }
-      } catch (err) {
-        request.log.warn({ err, domainId: id }, 'failed to publish email-domain-verified');
-      }
+      await noticeDomainVerified(request.log, ctx.tenantId, domain.domain);
     }
+    return ok(domain);
+  });
+
+  // Move a domain to the current default email provider (e.g. a Mailgun domain
+  // once Resend is the default). The tenant then publishes the new records.
+  app.post('/v1/email/domains/:id/move', async (request) => {
+    requireRole(request, 'admin');
+    await requireEmailModule(request);
+    const { id } = PathId.parse(request.params);
+    const domain = await domainService.moveToProvider(toEmailContext(request), id);
     return ok(domain);
   });
 

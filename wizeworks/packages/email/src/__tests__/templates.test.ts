@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   _renderTemplateForTest,
-  _setEmailProvider,
-  consoleProvider,
+  _setProvider,
+  consoleAdapter,
   lastConsoleSend,
   resetConsoleProvider,
   sendTemplate,
@@ -10,7 +10,7 @@ import {
 
 beforeEach(() => {
   resetConsoleProvider();
-  _setEmailProvider(consoleProvider);
+  _setProvider(consoleAdapter);
 });
 
 describe('templates', () => {
@@ -170,8 +170,8 @@ describe('sendTemplate', () => {
   });
 
   it('rejects unknown providers via env validation', () => {
-    // Sanity: provider selection only triggers on the next getEmailProvider()
+    // Sanity: provider selection only triggers on the next getProvider()
     // call; with the cache already set, this is more about doc'ing the API.
-    expect(typeof consoleProvider.send).toBe('function');
+    expect(typeof consoleAdapter.sender.send).toBe('function');
   });
 });

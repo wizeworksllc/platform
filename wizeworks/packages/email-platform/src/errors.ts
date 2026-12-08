@@ -10,6 +10,12 @@
 // from generic exceptions.
 
 import type { TenantContext } from '@wizeworksllc/db';
+import type { ProviderError } from '@wizeworksllc/email/provider';
+import {
+  classifyProviderFailure as classifyAdapterFailure,
+  providerMessage,
+  type ProviderFailureKind as AdapterFailureKind,
+} from '@wizeworksllc/email/provider';
 
 export type ServiceContext = TenantContext;
 
@@ -44,13 +50,19 @@ export class EmailConflictError extends Error {
 
 // Why an email provider refused or failed a request. Each transport turns a
 // kind into its own answer (REST: 422 / 429 / 503), so a customer is told
-// what happened instead of seeing a bare gateway error.
+// what happened instead of seeing a bare gateway error. The sorting itself is
+// the email package's (one classifier for every adapter); a provider's
+// "not found" is a refusal of this input here.
 //   limit        the account's plan limit is used up (e.g. sending domains)
 //   rejected     the provider refused this input (bad or duplicate domain)
 //   auth         our provider key is missing, wrong or not allowed
 //   rate_limited too many requests right now
 //   unavailable  the provider is down or did not answer
 export type ProviderFailureKind = 'limit' | 'rejected' | 'auth' | 'rate_limited' | 'unavailable';
+
+function serviceKind(kind: AdapterFailureKind): ProviderFailureKind {
+  return kind === 'not_found' ? 'rejected' : kind;
+}
 
 // Raised when an external email provider refuses or fails a request.
 export class EmailProviderError extends Error {
@@ -64,29 +76,22 @@ export class EmailProviderError extends Error {
     this.status = status;
     this.kind = kind ?? classifyProviderFailure(status, message);
   }
-}
 
-// Words a provider uses when a plan limit (not the input) is the problem.
-const LIMIT_WORDS = /\blimit\b|\bquota\b|maximum number|upgrade your (plan|account)/i;
+  /** The service-layer form of an adapter's ProviderError. */
+  static from(err: ProviderError): EmailProviderError {
+    return new EmailProviderError(err.provider, err.message, err.status, serviceKind(err.kind));
+  }
+}
 
 /** Sort a provider's HTTP status and text into a failure kind. */
 export function classifyProviderFailure(
   status: number | undefined,
   text: string
 ): ProviderFailureKind {
-  if (status === undefined || status >= 500) return 'unavailable';
-  if (LIMIT_WORDS.test(text)) return 'limit';
-  if (status === 429) return 'rate_limited';
-  if (status === 401) return 'auth';
-  return 'rejected';
+  return serviceKind(classifyAdapterFailure(status, text));
 }
 
-/** The provider's own `message` field from an error body, when it has one. */
-export function providerMessage(text: string): string | undefined {
-  const match = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
-  const said = match?.[1]?.replace(/\\"/g, '"').trim() ?? '';
-  return said.length > 0 ? said : undefined;
-}
+export { providerMessage };
 
 // Aliased exports so transports can write `import type { NotFoundError }` etc.
 export type NotFoundError = EmailNotFoundError;

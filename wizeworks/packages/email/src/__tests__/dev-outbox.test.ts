@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { consoleProvider } from '../providers/console';
-import { devOutboxFileName, linksIn } from '../providers/dev-outbox';
+import { consoleProvider } from '../provider/adapters/console/sender';
+import { devOutboxFileName, linksIn } from '../provider/adapters/console/dev-outbox';
 
 let dir: string;
 

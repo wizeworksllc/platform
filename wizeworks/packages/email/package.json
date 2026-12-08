@@ -2,7 +2,7 @@
   "name": "@wizeworksllc/email",
   "version": "0.0.0",
   "private": true,
-  "description": "Platform email infrastructure — React Email templates, provider abstraction (Mailgun in prod, console in dev), and the high-level sendEmail() called by Better Auth, signup flows, and api-rest event consumers. Brand-blind: the sending product's name and palette arrive per send from @wizeworksllc/brand-core.",
+  "description": "Platform email infrastructure — React Email templates, swappable email provider contract (Resend and Mailgun adapters, console in dev), and the high-level sendEmail() called by Better Auth, signup flows, and api-rest event consumers. Brand-blind: the sending product's name and palette arrive per send from @wizeworksllc/brand-core.",
   "type": "module",
   "exports": {
     ".": {
@@ -21,9 +21,9 @@
       "types": "./src/templates/index.ts",
       "default": "./src/templates/index.ts"
     },
-    "./providers": {
-      "types": "./src/providers/index.ts",
-      "default": "./src/providers/index.ts"
+    "./provider": {
+      "types": "./src/provider/index.ts",
+      "default": "./src/provider/index.ts"
     },
     "./silica": {
       "types": "./src/silica/index.ts",

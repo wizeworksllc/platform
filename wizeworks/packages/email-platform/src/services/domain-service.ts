@@ -1,58 +1,25 @@
-// domainService — per-tenant Mailgun sending domains.
+// domainService — a tenant's email sending domains.
 //
-// create() provisions the domain in Mailgun and persists the verbatim
-// sending_dns_records the tenant must publish (the SPF string is copied
-// exactly — Mailgun's verifier requires the canonical form). verify() asks
-// Mailgun to re-check DNS and flips state. The dashboard drives verify
-// on-demand ("Check verification"); a background re-check tick can call the
-// same path later.
+// A domain is held by ONE email provider, named on its row. create() makes it
+// at the DEFAULT provider (SPARX_EMAIL_PROVIDER) and stores the DNS records the
+// tenant must publish. verify() asks the row's own provider to check DNS, so a
+// domain made on Mailgun keeps working after the default moves to Resend.
+// Providers that check DNS later (Resend) report the result by webhook, through
+// applyProviderUpdate() in domain-lifecycle.
 //
-// State: pending → verifying → verified (or failed/disabled). Maps Mailgun's
-// unverified|active|disabled onto our richer set.
+// State: pending → verifying → verified (or failed/disabled).
 
 import { withTenant } from '@wizeworksllc/db';
 import type { Prisma, SendingDomain } from '@wizeworksllc/db';
-import {
-  getMailgunDomainAdmin,
-  MailgunAdminError,
-  type MailgunDomainResult,
-} from '@wizeworksllc/email';
+import { defaultProviderName, type SendingDomainState } from '@wizeworksllc/email/provider';
 
 import { writeAuditLog } from '../audit';
 import { publishEmailEvent } from '../events';
-import { EmailNotFoundError, EmailProviderError, type ServiceContext } from '../errors';
+import { EmailNotFoundError, type ServiceContext } from '../errors';
 import { CreateSendingDomainInput } from '../schemas/domains';
+import { providerFields, refOf, withAdapter } from './domain-shared';
 
-function mapState(mailgunState: string): string {
-  switch (mailgunState) {
-    case 'active':
-      return 'verified';
-    case 'disabled':
-      return 'disabled';
-    default:
-      return 'pending';
-  }
-}
-
-// Every failure of a provider call becomes an EmailProviderError with a kind:
-// a 4xx is sorted by its status and text, and anything else (5xx, network)
-// is `unavailable`, so the API never answers with a bare 500 or 502.
-async function provider<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    throw toProviderError(err);
-  }
-}
-
-function toProviderError(err: unknown): EmailProviderError {
-  if (err instanceof EmailProviderError) return err;
-  if (err instanceof MailgunAdminError) {
-    return new EmailProviderError('mailgun', err.message, err.status);
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  return new EmailProviderError('mailgun', message, undefined, 'unavailable');
-}
+export { applyProviderUpdate, moveToProvider, type ProviderUpdate } from './domain-lifecycle';
 
 export interface ListDomainsQuery {
   q?: string;
@@ -93,10 +60,11 @@ export async function get(ctx: ServiceContext, id: string): Promise<SendingDomai
 
 export async function create(ctx: ServiceContext, rawInput: unknown): Promise<SendingDomain> {
   const input = CreateSendingDomainInput.parse(rawInput);
+  const provider = defaultProviderName();
 
-  // Provision in Mailgun first; if that fails we never persist a row.
-  const result: MailgunDomainResult = await provider(() =>
-    getMailgunDomainAdmin().createDomain(input.domain, { region: input.region })
+  // Make it at the provider first; if that fails we never persist a row.
+  const result = await withAdapter(provider, (a) =>
+    a.domains.create({ domain: input.domain, region: input.region, tenantId: ctx.tenantId })
   );
 
   const row = await withTenant(ctx, async (tx) => {
@@ -104,11 +72,10 @@ export async function create(ctx: ServiceContext, rawInput: unknown): Promise<Se
       data: {
         tenantId: ctx.tenantId,
         domain: input.domain,
-        mailgunDomainId: result.name,
+        provider,
         region: input.region,
-        state: mapState(result.state),
-        dnsRecords: result.sendingDnsRecords as unknown as Prisma.InputJsonValue,
-        dkimSelector: result.dkimSelector ?? null,
+        state: result.state,
+        ...providerFields(result),
       },
     });
     await writeAuditLog({
@@ -119,7 +86,7 @@ export async function create(ctx: ServiceContext, rawInput: unknown): Promise<Se
       action: 'email.domain.created',
       entityType: 'SendingDomain',
       entityId: created.id,
-      diff: { after: { domain: created.domain, region: created.region } },
+      diff: { after: { domain: created.domain, region: created.region, provider } },
     });
     return created;
   });
@@ -134,27 +101,44 @@ export async function create(ctx: ServiceContext, rawInput: unknown): Promise<Se
   return row;
 }
 
+/**
+ * Set up email for a domain the tenant has just linked to a site and proved
+ * they own: make it at the default provider, unless they already have it. The
+ * tenant then sees the email records next to the site records, and a provider
+ * that checks DNS on its own (Resend) marks it verified by webhook.
+ */
+export async function ensureForLinkedDomain(
+  ctx: ServiceContext,
+  host: string
+): Promise<SendingDomain> {
+  const domain = host.trim().toLowerCase();
+  const existing = await withTenant(ctx, (tx) => tx.sendingDomain.findFirst({ where: { domain } }));
+  return existing ?? create(ctx, { domain });
+}
+
+// After a check that did not pass, an untouched domain is now `verifying`: we
+// asked, and DNS may not have spread yet.
+function stateAfterCheck(reported: SendingDomainState, before: string): string {
+  if (reported === 'verified') return 'verified';
+  if (reported === 'pending') return before === 'pending' ? 'verifying' : before;
+  return reported;
+}
+
 export async function verify(ctx: ServiceContext, id: string): Promise<SendingDomain> {
   const existing = await get(ctx, id);
-
-  const result: MailgunDomainResult = await provider(() =>
-    getMailgunDomainAdmin().verifyDomain(existing.domain)
-  );
-  const nextState = mapState(result.state);
-  const verified = nextState === 'verified';
-  // If Mailgun still reports unverified after a check, distinguish "we asked
-  // and DNS isn't propagated yet" (verifying) from the untouched pending state.
-  const state = verified ? 'verified' : existing.state === 'pending' ? 'verifying' : nextState;
+  const result = await withAdapter(existing.provider, (a) => a.domains.verify(refOf(existing)));
+  const state = stateAfterCheck(result.state, existing.state);
+  const verified = state === 'verified';
 
   const row = await withTenant(ctx, async (tx) => {
     const updated = await tx.sendingDomain.update({
       where: { id },
       data: {
         state,
-        dnsRecords: result.sendingDnsRecords as unknown as Prisma.InputJsonValue,
+        ...providerFields(result),
         dkimSelector: result.dkimSelector ?? existing.dkimSelector,
         lastCheckedAt: new Date(),
-        ...(verified ? { verifiedAt: new Date() } : {}),
+        ...(verified && !existing.verifiedAt ? { verifiedAt: new Date() } : {}),
       },
     });
     await writeAuditLog({
@@ -183,8 +167,8 @@ export async function verify(ctx: ServiceContext, id: string): Promise<SendingDo
 /**
  * Make `id` the default sending domain FOR ONE SITE (docs/131 §3.4).
  *
- * The domain row itself is unchanged — it is a tenant-owned Mailgun resource and
- * more than one site may legitimately send from it. What changes is a single
+ * The domain row itself is unchanged — it is a tenant-owned provider resource
+ * and more than one site may legitimately send from it. What changes is a single
  * site's pointer at it. The old implementation also flipped an `is_default`
  * boolean ON THE DOMAIN, which is why a donut domain could become the parts
  * default: the two businesses were writing to the same field. That column is
@@ -220,14 +204,9 @@ export async function setDefault(
 export async function remove(ctx: ServiceContext, id: string): Promise<void> {
   const existing = await get(ctx, id);
 
-  // Best-effort delete in Mailgun — a 404 there (already gone) shouldn't block
-  // removing our row.
-  try {
-    await getMailgunDomainAdmin().deleteDomain(existing.domain);
-  } catch (err) {
-    // Anything but "already gone" is surfaced so the caller can retry.
-    if (!(err instanceof MailgunAdminError) || err.status !== 404) throw toProviderError(err);
-  }
+  // Adapters treat "already gone" as done; anything else is surfaced so the
+  // caller can retry before our row is deleted.
+  await withAdapter(existing.provider, (a) => a.domains.remove(refOf(existing)));
 
   await withTenant(ctx, async (tx) => {
     await tx.sendingDomain.delete({ where: { id } });
@@ -244,6 +223,13 @@ export async function remove(ctx: ServiceContext, id: string): Promise<void> {
   });
 }
 
+/** The tenant's verified domain a message from `fromDomain` is signed with. */
+export interface SigningDomain {
+  domain: string;
+  /** The provider that holds it — the one the message must go through. */
+  provider: string;
+}
+
 /**
  * The tenant's own domain that may SIGN a message from this address, or null.
  *
@@ -253,26 +239,22 @@ export async function remove(ctx: ServiceContext, id: string): Promise<void> {
  * returned — signing an `@platform` address with the tenant's key is the same
  * misalignment facing the other way.
  *
- * This is the last hop of a feature that was otherwise complete. `create()`
- * provisions the domain in Mailgun, the console shows the DNS records to
- * publish, `verify()` confirms them — and then every message was relayed
- * through the platform domain regardless, so the tenant had proved they owned
- * an address the mail was not being signed for. SPF and DKIM alignment both
- * failed, and a tenant who had published a DMARC policy had their own
- * customers' order confirmations rejected.
+ * The provider comes back with it because the message must go through the
+ * provider that holds the domain's key: a Mailgun domain still sends through
+ * Mailgun after the default provider has moved on.
  */
 export async function signingDomainFor(
   ctx: ServiceContext,
   fromDomain: string | null
-): Promise<string | null> {
+): Promise<SigningDomain | null> {
   if (!fromDomain) return null;
   const domain = fromDomain.trim().toLowerCase();
   if (domain === '') return null;
   const row = await withTenant(ctx, (tx) =>
     tx.sendingDomain.findFirst({
       where: { domain, state: 'verified' },
-      select: { domain: true },
+      select: { domain: true, provider: true },
     })
   );
-  return row?.domain ?? null;
+  return row ? { domain: row.domain, provider: row.provider } : null;
 }

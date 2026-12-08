@@ -29,7 +29,7 @@ Applied by **wize-infrastructure's release** (not sparx's), though it runs in th
 - **Media:** the Azure storage account wize-infrastructure's Terraform creates; it writes the account name and key into `kv-sparx-prod-cus` for sparx's release to read.
 - **Monitoring:** the WizeLens collector in `monitoring`, installed by wize-infrastructure's release.
 - **DNS is Cloudflare** ([[cloudflare]]), managed in wize-infrastructure's Terraform: `sparx.works` proxied (CDN/WAF), `sparx.zone` DNS-only (tenant sites). Not GoDaddy, not Mailgun.
-- **Postal** (`k8s/postal/`): manifests remain but **decommissioned** (email is Mailgun, [[mailgun]]).
+- **Postal** (`k8s/postal/`): manifests remain but **decommissioned** (email is Mailgun, [[email-providers]]).
 
 The GCP layout (GKE Autopilot `sparx-prod-autopilot`, Cloud SQL, Cloud Run workers, ~60 Pub/Sub topics, GCS buckets) survives only as code in wize-infrastructure's `terraform/envs/prod`; no workflow deploys it.
 

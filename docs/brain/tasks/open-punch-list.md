@@ -13,7 +13,7 @@ Cross-cutting open items seeded while building the brain (each links to its cont
 - **Audit 11px labels** against the 14px caption floor when touching a surface. → [[typography]].
 - **Correct the stale root `CLAUDE.md`** — repo-status ("early scaffold / empty apps"), email provider (Postal → Mailgun), event names (`order.created`/`customer.updated` don't exist), Better-Auth API-key/MFA framing. Binding file — operator's call. → [[claude-md-drifted]].
 - **Reconcile Phase-1 infra docs** — docs/03 + CLAUDE.md frame Typesense as Phase-2 and email as Postal; live reality is Typesense-now + Mailgun. → [[phased-infra]].
-- **Postal decommission cleanup** — remove `wizeworks/packages/email/src/providers/postal.ts` + `k8s/postal/*` once Mailgun is confirmed stable; stub the `sparx.email` DNS records in Cloudflare. → [[mailgun]].
+- **Postal decommission cleanup** — the Postal provider code is removed; remove `k8s/postal/*` too; stub the `sparx.email` DNS records in Cloudflare. → [[email-providers]].
 - ✅ **Migrated the drifted settings lists to `SelectionList` — done 2026-07-03.** `settings/sites` (+ per-site General/Domains/Modules detail via `defaultDetailView`, `site` on the builder manifest), `settings/domains` (inventory table + per-row actions menu), and `settings/ai-integrations` (keys/connections tables) are on the list substrate; the New-site wizard now renders through the surface system (`embedded` `/settings/sites/new` + `inline` overlay via `EntityCreateButton`), and the bespoke managers are deleted. → [[list-substrate]], [[surface-frame]].
 
 ## P0 blockers — from the 2026-07-22 docs-vs-built gap analysis

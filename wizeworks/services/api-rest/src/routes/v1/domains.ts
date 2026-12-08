@@ -56,6 +56,7 @@ import {
   verifyCname,
   CNAME_TARGET,
 } from '../../lib/domain.js';
+import { setUpEmailForLinkedDomain } from '../../lib/email-linked-domain.js';
 import { buildSparxDnsRecords, getRegistrar, RegistrarError } from '../../lib/registrar.js';
 import { strandedZoneAddressIds } from '../../lib/stranded-zone-address.js';
 import { chargeForDomain, refundDomainCharge } from '../../lib/domain-billing.js';
@@ -688,6 +689,8 @@ const domainsRoutes: FastifyPluginAsync = async (app) => {
         : `We couldn't find the TXT record at _sparx-verify.${row.host} yet. DNS propagation can take a few minutes. Add both the CNAME/ALIAS and the TXT record, then try again.`;
       throw validationError(hint, [{ field: 'host', message: 'Verification failed.' }]);
     }
+    // Proven ours: set up email on it too, so its records show up here.
+    await setUpEmailForLinkedDomain(request.log, auth.tenantId, updated.host);
     return ok(toView(updated, cnameTargetFor(await tenantZone(auth.tenantId))));
   });
 

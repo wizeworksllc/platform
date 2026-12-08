@@ -162,7 +162,14 @@ export async function remove(ctx: ServiceContext, id: string): Promise<void> {
 export async function recordFromWebhook(
   tx: TxClient,
   tenantId: string,
-  input: { email: string; scope: string; reason: string; customerId?: string | null }
+  input: {
+    email: string;
+    scope: string;
+    reason: string;
+    customerId?: string | null;
+    /** The provider that reported it (mailgun, resend, ...). */
+    source: string;
+  }
 ): Promise<void> {
   await tx.emailSuppression.upsert({
     where: {
@@ -173,7 +180,7 @@ export async function recordFromWebhook(
       email: input.email.toLowerCase(),
       scope: input.scope,
       reason: input.reason,
-      source: 'mailgun',
+      source: input.source,
       customerId: input.customerId ?? null,
     },
     update: { reason: input.reason },

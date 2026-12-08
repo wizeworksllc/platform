@@ -13,7 +13,7 @@ Registry of every external service & tool — *what it's for* and *active / plan
 | Service | For | Status | Detail |
 |---|---|---|---|
 | **Stripe** | payments (direct + sparx-pay Connect) + platform billing | active | [[stripe]] |
-| **Mailgun** | transactional email send on `sparx.email` | active | [[mailgun]] |
+| **Email providers** | transactional email send: one swappable contract; Mailgun on `sparx.email` now, Resend next, SES later | active | [[email-providers]] |
 | **Better Auth** | self-hosted auth (staff + shopper) | active | [[better-auth]] |
 | **GCP** | GKE, Cloud SQL, Pub/Sub, GCS, Artifact Registry, Secret Manager, Cloud Run | active | [[topology]] |
 | **Redis** | cache + BullMQ broker (pod) | active | [[topology]] |

@@ -1,4 +1,4 @@
-import type { EmailProvider } from '../types';
+import type { EmailProvider } from '../../../types';
 import { writeDevOutbox } from './dev-outbox';
 
 // Dev provider — logs the rendered email to stdout and stashes the last send

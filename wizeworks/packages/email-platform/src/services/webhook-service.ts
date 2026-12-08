@@ -1,65 +1,22 @@
-// webhookService — ingests Mailgun delivery/engagement webhooks.
+// webhookService — stores the delivery and engagement events every email
+// provider reports.
 //
-// Mailgun POSTs a JSON envelope: { signature: {timestamp, token, signature},
-// "event-data": { event, recipient, message.headers, user-variables, ... } }.
-// We verify the HMAC signature, attribute the event to a tenant via the
-// `tenant_id` user variable (stamped on every send by email-worker), then:
-//   • append an EmailEvent (the analytics source of truth), and
-//   • on bounce/complaint/unsubscribe, record an EmailSuppression.
+// The provider adapter (in @wizeworksllc/email) checks the webhook signature
+// and turns the provider's payload into NormalizedEmailEvents. This service
+// then attributes each event to a tenant through the `tenant_id` variable that
+// email-worker puts on every send, and:
+//   • appends an EmailEvent (the analytics source of truth), and
+//   • on bounce/complaint/unsubscribe, records an EmailSuppression.
 //
-// The receiver is unauthenticated (Mailgun has no bearer token) — the
-// signature IS the auth. Tenant context is synthesized from the verified
-// payload, so the withTenant write is still RLS-scoped to the right tenant.
+// The receiver is unauthenticated (providers send no bearer token): the
+// signature IS the auth. Tenant context comes from the verified payload, so the
+// withTenant write is still RLS-scoped to the right tenant.
 
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { withTenant } from '@wizeworksllc/db';
-import type { Prisma } from '@wizeworksllc/db';
+import type { Prisma, TxClient } from '@wizeworksllc/db';
+import type { NormalizedEmailEvent } from '@wizeworksllc/email/provider';
 
 import { recordFromWebhook } from './suppression-service';
-
-export interface MailgunSignature {
-  timestamp: string;
-  token: string;
-  signature: string;
-}
-
-/** Verify the Mailgun webhook HMAC: hex(HMAC-SHA256(signingKey, timestamp+token)). */
-export function verifyMailgunSignature(sig: MailgunSignature, signingKey: string): boolean {
-  if (!sig.timestamp || !sig.token || !sig.signature) return false;
-  const expected = createHmac('sha256', signingKey)
-    .update(sig.timestamp + sig.token)
-    .digest('hex');
-  try {
-    const a = Buffer.from(expected);
-    const b = Buffer.from(sig.signature);
-    return a.length === b.length && timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
-}
-
-// Mailgun event → our EmailEvent.type. Permanent failures are bounces;
-// temporary failures stay as `failed` (transient, not suppression-worthy).
-function mapEventType(event: string, severity?: string): string | null {
-  switch (event) {
-    case 'accepted':
-      return 'accepted';
-    case 'delivered':
-      return 'delivered';
-    case 'opened':
-      return 'opened';
-    case 'clicked':
-      return 'clicked';
-    case 'complained':
-      return 'complained';
-    case 'unsubscribed':
-      return 'unsubscribed';
-    case 'failed':
-      return severity === 'permanent' ? 'bounced' : 'failed';
-    default:
-      return null;
-  }
-}
 
 // EmailEvent.type → the in-process platform-bus topic the CRM email-event
 // consumer reacts to (engagement activity rows + unsubscribe → do-not-contact),
@@ -97,20 +54,9 @@ function suppressionFor(type: string): { scope: string; reason: string } | null 
   }
 }
 
-interface MailgunEventData {
-  event?: string;
-  timestamp?: number;
-  recipient?: string;
-  severity?: string;
-  reason?: string;
-  message?: { headers?: { 'message-id'?: string } };
-  'user-variables'?: Record<string, unknown>;
-  'delivery-status'?: { message?: string; description?: string; code?: number };
-}
-
 export interface IngestResult {
   handled: boolean;
-  reason?: 'no_tenant' | 'unknown_event';
+  reason?: 'no_tenant';
   tenantId?: string;
   type?: string;
   // Present when this event maps to an in-process platform topic the CRM
@@ -128,72 +74,98 @@ export interface IngestResult {
   };
 }
 
-/** Ingest one verified Mailgun webhook envelope. Returns handled=false (still a
- *  200 to Mailgun) when the event can't be attributed or isn't one we track. */
-export async function ingest(eventData: MailgunEventData): Promise<IngestResult> {
-  const type = mapEventType(eventData.event ?? '', eventData.severity);
-  if (!type) return { handled: false, reason: 'unknown_event' };
+// The ids a send carried. A provider may drop a variable it cannot carry
+// (Resend tags allow only letters, digits, _ and -), so a missing one is read
+// back from the `accepted` event email-worker wrote for the same message.
+interface Attribution {
+  broadcastId: string | null;
+  automationKey: string | null;
+  customerId: string | null;
+  propertyId: string | null;
+}
 
-  const vars = eventData['user-variables'] ?? {};
-  const tenantId = typeof vars.tenant_id === 'string' ? vars.tenant_id : undefined;
+function attributionFrom(vars: Record<string, string>): Attribution {
+  return {
+    broadcastId: vars.broadcast_id ?? null,
+    automationKey: vars.automation_key ?? null,
+    customerId: vars.customer_id ?? null,
+    propertyId: vars.property_id ?? null,
+  };
+}
+
+async function completeAttribution(
+  tx: TxClient,
+  messageId: string | null,
+  known: Attribution
+): Promise<Attribution> {
+  const complete = Object.values(known).every((v) => v !== null);
+  if (complete || !messageId) return known;
+  const sent = await tx.emailEvent.findFirst({
+    where: { messageId, type: 'accepted' },
+    select: { broadcastId: true, automationKey: true, customerId: true, propertyId: true },
+  });
+  if (!sent) return known;
+  return {
+    broadcastId: known.broadcastId ?? sent.broadcastId,
+    automationKey: known.automationKey ?? sent.automationKey,
+    customerId: known.customerId ?? sent.customerId,
+    propertyId: known.propertyId ?? sent.propertyId,
+  };
+}
+
+// Per-site attribution (docs/49 Phase 7): the worker stamps `property_id` on
+// every per-site send so engagement analytics break down per site. Verify it
+// still resolves — RLS scopes findUnique to this tenant, and the FK would abort
+// the whole ingest if the site was deleted between send and event. Older sends
+// predate the stamp; fall back to the broadcast's site (FK-SetNull keeps that
+// valid even after a site delete). NULL = tenant-wide / primary.
+async function resolvePropertyId(tx: TxClient, ids: Attribution): Promise<string | null> {
+  if (ids.propertyId) {
+    const prop = await tx.property.findUnique({
+      where: { id: ids.propertyId },
+      select: { id: true },
+    });
+    return prop?.id ?? null;
+  }
+  if (!ids.broadcastId) return null;
+  const bc = await tx.broadcast.findUnique({
+    where: { id: ids.broadcastId },
+    select: { propertyId: true },
+  });
+  return bc?.propertyId ?? null;
+}
+
+/** Store one verified provider event. Returns handled=false (still a 200 to
+ *  the provider) when the event cannot be attributed to a tenant. */
+export async function ingest(provider: string, event: NormalizedEmailEvent): Promise<IngestResult> {
+  const type = event.type;
+  const tenantId = event.variables.tenant_id;
   if (!tenantId) return { handled: false, reason: 'no_tenant', type };
 
-  // `accepted` is now recorded SYNCHRONOUSLY by email-worker at send time
-  // (`analyticsService.recordAccepted`), because a working delivery webhook can't be
-  // assumed. Writing it here too would double-count every send, so we drop Mailgun's
-  // redundant `accepted` event — the worker's row is the source of truth. Every OTHER
-  // event (delivered / opened / clicked / bounced / complained / unsubscribed / failed)
-  // is only knowable from the webhook and still flows through below.
+  // `accepted` is recorded SYNCHRONOUSLY by email-worker at send time
+  // (`analyticsService.recordAccepted`), because a working delivery webhook can't
+  // be assumed. Writing it here too would double-count every send, so the
+  // provider's own `accepted`/`sent` event is dropped. Every OTHER event is only
+  // knowable from the webhook and still flows through below.
   if (type === 'accepted') return { handled: true, tenantId, type };
 
-  const recipient = eventData.recipient ?? '';
-  const broadcastId = typeof vars.broadcast_id === 'string' ? vars.broadcast_id : null;
-  const automationKey = typeof vars.automation_key === 'string' ? vars.automation_key : null;
-  const customerId = typeof vars.customer_id === 'string' ? vars.customer_id : null;
-  const propertyVar = typeof vars.property_id === 'string' ? vars.property_id : null;
-  const messageId = eventData.message?.headers?.['message-id'] ?? null;
-  const occurredAt = eventData.timestamp ? new Date(eventData.timestamp * 1000) : new Date();
-  const reason =
-    eventData.reason ??
-    eventData['delivery-status']?.description ??
-    eventData['delivery-status']?.message ??
-    null;
-
-  await withTenant({ tenantId }, async (tx) => {
-    // Per-site attribution (docs/49 Phase 7): the worker stamps `property_id` on
-    // every per-site send so engagement analytics break down per site. Verify it
-    // still resolves — RLS scopes findUnique to this tenant, and the FK would
-    // abort the whole ingest if the site was deleted between send and event.
-    // Older sends predate the stamp; fall back to the broadcast's site (FK-SetNull
-    // keeps that valid even after a site delete). NULL = tenant-wide / primary.
-    let propertyId: string | null = null;
-    if (propertyVar) {
-      const prop = await tx.property.findUnique({
-        where: { id: propertyVar },
-        select: { id: true },
-      });
-      propertyId = prop?.id ?? null;
-    } else if (broadcastId) {
-      const bc = await tx.broadcast.findUnique({
-        where: { id: broadcastId },
-        select: { propertyId: true },
-      });
-      propertyId = bc?.propertyId ?? null;
-    }
-
+  const { recipient, messageId, occurredAt, reason } = event;
+  const ids = await withTenant({ tenantId }, async (tx) => {
+    const found = await completeAttribution(tx, messageId, attributionFrom(event.variables));
     await tx.emailEvent.create({
       data: {
         tenantId,
-        propertyId,
+        propertyId: await resolvePropertyId(tx, found),
+        provider,
         type,
         recipient,
         messageId,
-        broadcastId,
-        automationKey,
-        customerId,
+        broadcastId: found.broadcastId,
+        automationKey: found.automationKey,
+        customerId: found.customerId,
         reason,
         occurredAt,
-        raw: eventData as unknown as Prisma.InputJsonValue,
+        raw: event.raw as Prisma.InputJsonValue,
       },
     });
 
@@ -203,9 +175,11 @@ export async function ingest(eventData: MailgunEventData): Promise<IngestResult>
         email: recipient,
         scope: suppress.scope,
         reason: suppress.reason,
-        customerId,
+        customerId: found.customerId,
+        source: provider,
       });
     }
+    return found;
   });
 
   const platformTopic = platformTopicFor(type);
@@ -217,10 +191,10 @@ export async function ingest(eventData: MailgunEventData): Promise<IngestResult>
       ? {
           platformEvent: {
             topic: platformTopic,
-            customerId,
+            customerId: ids.customerId,
             email: recipient,
             messageId,
-            broadcastId,
+            broadcastId: ids.broadcastId,
             occurredAt: occurredAt.toISOString(),
           },
         }

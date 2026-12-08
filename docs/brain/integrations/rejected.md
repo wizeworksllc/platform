@@ -16,4 +16,4 @@ Recording the **non-choices** matters as much as the adoptions — it stops "why
 - **Search:** Elasticsearch — **deferred to Phase 3** (Typesense chosen). See [[phased-infra]].
 - **Agent tooling, NOT platform integrations:** Adobe, Gmail, and the GoDaddy/Stripe MCP *skills* are tools available to the agent — they are not wired into the product.
 
-Related: [[phased-infra]], [[better-auth]], [[mailgun]]
+Related: [[phased-infra]], [[better-auth]], [[email-providers]]

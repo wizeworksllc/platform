@@ -12,10 +12,10 @@ sources:
 
 - **`sparx.works`** — proxied (orange-cloud): CDN + WAF in front of the apps/APIs.
 - **`sparx.zone`** — DNS-only (grey-cloud): tenant sites + `customers.sparx.zone` as the CNAME target for tenant custom domains.
-- Sister zones + a stubbed `sparx.email` MX / SPF / DKIM / DMARC record set (still TODO — [[mailgun]]).
+- Sister zones + a stubbed `sparx.email` MX / SPF / DKIM / DMARC record set (still TODO — [[email-providers]]).
 
-**This is the platform DNS — not GoDaddy, not Mailgun.** [[godaddy]] is only the domain *registrar* (buying names); [[mailgun]] is email *send* only. Tenant custom domains resolve here; the Caddy origin ([[topology]]), also owned by wize-infrastructure, does on-demand TLS. Caddy and `wizeworks/packages/client-ip` must trust the same Cloudflare IP ranges; sparx CI's `check-cloudflare-ranges` step (run from a wize-infrastructure checkout) fails a change that updates only one side.
+**This is the platform DNS — not GoDaddy, not Mailgun.** [[godaddy]] is only the domain *registrar* (buying names); [[email-providers]] is email *send* only. Tenant custom domains resolve here; the Caddy origin ([[topology]]), also owned by wize-infrastructure, does on-demand TLS. Caddy and `wizeworks/packages/client-ip` must trust the same Cloudflare IP ranges; sparx CI's `check-cloudflare-ranges` step (run from a wize-infrastructure checkout) fails a change that updates only one side.
 
 **Why it's called out separately:** "which service owns DNS?" is a common wrong-guess (registrar vs. email vs. CDN). It's Cloudflare.
 
-Related: [[topology]], [[godaddy]], [[mailgun]]
+Related: [[topology]], [[godaddy]], [[email-providers]]

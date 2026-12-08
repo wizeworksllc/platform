@@ -62,23 +62,26 @@ model EmailSettings {
   @@map("email_settings")
 }
 
-// A Mailgun sending domain. Provisioned via POST /v4/domains; dnsRecords holds
-// the verbatim sending_dns_records[] response (the SPF string must be copied
-// exactly — see memory/feedback_mailgun_spf_exact_string).
+// A tenant's sending domain, held by one email provider (see the provider
+// contract in @wizeworksllc/email). dnsRecords holds the records the provider
+// returned, verbatim except that every name is a full host name.
 model SendingDomain {
   id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid
 
-  domain          String  @db.VarChar(255)
-  mailgunDomainId String? @map("mailgun_domain_id") @db.VarChar(255)
-  region          String  @default("us") @db.VarChar(8) // us | eu
+  domain           String  @db.VarChar(255)
+  // Which provider holds the domain (mailgun | resend | ...), and its id there.
+  // A domain keeps sending through its own provider after the default moves.
+  provider         String  @default("mailgun") @db.VarChar(20)
+  providerDomainId String? @map("provider_domain_id") @db.VarChar(255)
+  region           String  @default("us") @db.VarChar(8) // us | eu
   // pending | verifying | verified | failed | disabled
   state           String  @default("pending") @db.VarChar(20)
   dnsRecords      Json    @default("[]") @map("dns_records")
   dkimSelector    String? @map("dkim_selector") @db.VarChar(63)
 
   // NOTE: `is_default` was REMOVED here (docs/131 §3.4). A domain is a
-  // tenant-owned Mailgun resource, but "which domain is the default" is a
+  // tenant-owned provider resource, but "which domain is the default" is a
   // per-SITE decision — and EmailSettings.defaultSendingDomainId already
   // expresses exactly that, now at the right grain. Keeping both would be two
   // representations of one fact that can disagree, and the boolean was the one
@@ -94,6 +97,7 @@ model SendingDomain {
   defaultForSettings EmailSettings[] @relation("DefaultSendingDomain")
 
   @@unique([tenantId, domain])
+  @@unique([provider, providerDomainId])
   @@index([tenantId, state])
   @@map("email_sending_domains")
 }
@@ -213,6 +217,8 @@ model EmailEvent {
   propertyId String? @map("property_id") @db.Uuid
 
   messageId     String?  @map("message_id") @db.VarChar(255)
+  // Which email provider reported the event (null on rows from before it was kept).
+  provider      String?  @db.VarChar(20)
   recipient     String   @db.VarChar(255)
   customerId    String?  @map("customer_id") @db.Uuid // soft reference
   broadcastId   String?  @map("broadcast_id") @db.Uuid
@@ -247,7 +253,7 @@ model EmailSuppression {
   scope      String  @default("all") @db.VarChar(20)
   // bounce | complaint | unsubscribe | manual
   reason     String  @db.VarChar(20)
-  source     String? @db.VarChar(63) // mailgun | manual | import
+  source     String? @db.VarChar(63) // the provider that reported it (mailgun | resend | ...) | manual | import
   customerId String? @map("customer_id") @db.Uuid // soft reference
   note       String? @db.Text
 

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { render } from '@react-email/render';
-import { getEmailProvider } from './providers';
+import { getProvider } from './provider';
 import { BrandProvider, platformNameOf, type BrandTokens } from './components';
 import { EmailLayout } from './templates/_layout';
 import type { DeliveryResult, SendableEmail } from './types';
@@ -221,7 +221,7 @@ import {
 //
 //   renderTemplate(input)  — pure render → returns SendableEmail. Used by
 //                            email-worker, which then hands the result to
-//                            getEmailProvider().send().
+//                            getProvider().sender.send().
 //
 //   sendTemplate(input)    — render + provider.send. Direct-send escape
 //                            hatch for synchronous-required flows (OTP).
@@ -1406,7 +1406,7 @@ export async function sendTemplate(input: TemplateSend): Promise<DeliveryResult>
  * @deprecated for general use — see sendTemplate doc.
  */
 export async function sendEmail(email: SendableEmail): Promise<DeliveryResult> {
-  return getEmailProvider().send(email);
+  return getProvider().sender.send(email);
 }
 
 export interface AuthoredEmailInput {

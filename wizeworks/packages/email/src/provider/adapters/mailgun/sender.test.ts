@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 
-import { createMailgunProvider, senderDomainOf } from './mailgun';
-import type { SendableEmail } from '../types';
+import { createMailgunSender } from './sender';
+import { senderDomainOf } from '../../domain-util';
+import type { SendableEmail } from '../../../types';
 
 const DEFAULT_DOMAIN = 'default.example';
 const SECOND_DOMAIN = 'second.example';
@@ -54,9 +55,9 @@ describe('senderDomainOf', () => {
   });
 });
 
-describe('createMailgunProvider — which domain a message is posted through', () => {
+describe('createMailgunSender — which domain a message is posted through', () => {
   const provider = () =>
-    createMailgunProvider({
+    createMailgunSender({
       apiKey: 'key',
       defaultDomain: DEFAULT_DOMAIN,
       domains: [SECOND_DOMAIN],
@@ -89,14 +90,14 @@ describe('createMailgunProvider — which domain a message is posted through', (
 
   it('a single-domain account behaves exactly as it did before', async () => {
     const { urls } = captureUrl();
-    const single = createMailgunProvider({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN });
+    const single = createMailgunSender({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN });
     await single.send(message(`Second Brand <noreply@${SECOND_DOMAIN}>`));
     expect(urls[0]).toContain(`/v3/${DEFAULT_DOMAIN}/messages`);
   });
 });
 
-describe('createMailgunProvider — a tenant relaying through their own domain', () => {
-  const provider = () => createMailgunProvider({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN });
+describe('createMailgunSender — a tenant relaying through their own domain', () => {
+  const provider = () => createMailgunSender({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN });
 
   it('relays through the domain the caller says is verified', async () => {
     const { urls } = captureUrl();
@@ -128,7 +129,7 @@ describe('createMailgunProvider — a tenant relaying through their own domain',
 
 // A campaign's List-Unsubscribe pair goes out as real message headers (piggles persona
 // issue 985): Mailgun takes a header as an `h:` field.
-describe('createMailgunProvider: message headers', () => {
+describe('createMailgunSender: message headers', () => {
   it('sends each header as an h: field', async () => {
     const bodies: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
@@ -140,7 +141,7 @@ describe('createMailgunProvider: message headers', () => {
         })
       );
     });
-    await createMailgunProvider({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN }).send({
+    await createMailgunSender({ apiKey: 'key', defaultDomain: DEFAULT_DOMAIN }).send({
       ...message(`Brand <noreply@${DEFAULT_DOMAIN}>`),
       headers: {
         'List-Unsubscribe': '<https://api.example/unsubscribe?token=t>',
