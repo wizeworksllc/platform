@@ -172,8 +172,8 @@ fail the business write or trigger a Pub/Sub retry loop of an already-done job:
   substituted. This paragraph used to say the address "cannot move until Piggles has
   DNS of its own" — that was a description of the configuration, not a limit of the
   code, and it read as a limit. Two things gate moving it, both outside this package:
-  the domain must be **verified in Mailgun**, and it must be listed in
-  `SPARX_MAILGUN_DOMAINS` so the provider posts the message through it. Set the
+  the domain must be **verified at the email provider**, and it must be listed in
+  `SPARX_EMAIL_DOMAINS` (or the older `SPARX_MAILGUN_DOMAINS`) as a platform domain. Set the
   `_EMAIL_FROM` without both and every send is signed by the wrong domain's DKIM key
   and fails alignment — worse than the shared address it replaced.
   The worker resolves per-tenant BRAND (colors/logo) from `propertyId` when present,
@@ -233,10 +233,10 @@ fail the business write or trigger a Pub/Sub retry loop of an already-done job:
 ## Where things live
 
 - **`@wizeworksllc/email`** (here) — templates, the Signal blocks/tokens, `send.tsx` registry +
-  `renderTemplate`, providers (console dev / Mailgun prod).
+  `renderTemplate`, the provider contract + adapters in `src/provider/` (console dev; Resend, Mailgun).
 - **`@wizeworksllc/email-worker`** — `template-schema.ts` (the zod gate) + `handler.ts`
   (render + relay + accept-bookkeeping). Runs inside `wizeworks/services/event-worker`.
-- **`@wizeworksllc/email-platform`** — per-send brand resolution, sending-domain (Mailgun)
+- **`@wizeworksllc/email-platform`** — per-send brand resolution, sending-domain (at the provider named on the row)
   management, analytics, and the SEPARATE management-event bus (`publishEmailEvent` —
   `email.domain.verified` etc.; NOT the `email.send` transport).
 - **Publisher sites** — auth (`wizeworks/packages/auth/src/server.ts` hooks + `email-events.ts`),

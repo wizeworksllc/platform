@@ -90,8 +90,19 @@ export interface DeliveryResult {
   acceptedAt: string;
 }
 
+export interface SendOptions {
+  /** The tenant the message is sent for. A provider that isolates tenants
+   *  (SES "tenants") sends it under that tenant; others may ignore it. */
+  tenantId?: string;
+  /** The same key for the same message, so a redelivered event cannot send it
+   *  twice. Providers without idempotency keys ignore it. */
+  idempotencyKey?: string;
+}
+
+/** The sending part of an email provider (see provider/contract.ts). */
 export interface EmailProvider {
   /** Stable identifier surfaced in logs + DeliveryResult. */
   name: string;
-  send(email: SendableEmail): Promise<DeliveryResult>;
+  /** Throws a ProviderError (provider/errors.ts) on any failure. */
+  send(email: SendableEmail, options?: SendOptions): Promise<DeliveryResult>;
 }

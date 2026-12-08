@@ -14,17 +14,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  _renderTemplateForTest,
-  _setEmailProvider,
-  consoleProvider,
-  resetConsoleProvider,
-} from '..';
+import { _renderTemplateForTest, _setProvider, consoleAdapter, resetConsoleProvider } from '..';
 import type { TemplateId } from '../send';
 import { TEMPLATE_PROPS } from '../template-fixtures';
 
 resetConsoleProvider();
-_setEmailProvider(consoleProvider);
+_setProvider(consoleAdapter);
 
 // The props themselves live in `src/template-fixtures.ts` — email-worker parses
 // the SAME objects through its delivery gate, so the renderer and the gate can

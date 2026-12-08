@@ -24,7 +24,7 @@
 import type * as FsPromises from 'node:fs/promises';
 import type * as NodePath from 'node:path';
 
-import type { ConsoleSend } from './console';
+import type { ConsoleSend } from './sender';
 
 /** How many emails the folder keeps. The oldest beyond this are deleted. */
 export const DEV_OUTBOX_KEEP = 500;
