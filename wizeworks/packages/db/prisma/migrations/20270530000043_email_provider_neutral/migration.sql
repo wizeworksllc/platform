@@ -34,6 +34,13 @@ CREATE UNIQUE INDEX email_sending_domains_provider_provider_domain_id_key
 ALTER TABLE email_events
   ADD COLUMN provider VARCHAR(20);
 
+-- The definer runs as sparx_owner, which FORCE RLS still filters: without this
+-- read policy the lookup returns zero rows in production. It opens nothing for
+-- sparx_app and grants no write (pattern: 20270126000000_scan_owner_rls_backfill).
+DROP POLICY IF EXISTS email_sending_domains_owner_read ON "email_sending_domains";
+CREATE POLICY email_sending_domains_owner_read ON "email_sending_domains"
+  AS PERMISSIVE FOR SELECT TO sparx_owner USING (true);
+
 CREATE OR REPLACE FUNCTION find_sending_domain_by_provider(
   p_provider text,
   p_provider_domain_id text
