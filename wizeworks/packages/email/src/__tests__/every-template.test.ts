@@ -351,4 +351,26 @@ describe('every coded template speaks as the sending brand', () => {
     expect(out.html).toContain('meetpiggles.com');
     expect(out.html).toContain('WizeWorks'); // the operator, correct for both
   });
+
+  it('puts the brand’s masthead picture on, with the name as its alt text', async () => {
+    const logo = { url: 'https://meetpiggles.com/brand/email-logo.png', width: 95, height: 28 };
+    const out = await _renderTemplateForTest(
+      { template: 'password-reset', to: 'someone@example.test', props: CASES['password-reset'] },
+      { brand: { platform: { ...OTHER_BRAND.platform, logo } } }
+    );
+
+    // Gmail and Outlook strip inline SVG, so the mark has to be a hosted raster;
+    // the alt text is what a client that blocks images shows in its place.
+    expect(out.html).toMatch(/<img[^>]+src="https:\/\/meetpiggles\.com\/brand\/email-logo\.png"/);
+    expect(out.html).toMatch(/<img[^>]+alt="Piggles"/);
+    expect(out.html).toMatch(/<img[^>]+width="95"/);
+  });
+
+  it('sets the name as type when the brand has published no picture', async () => {
+    const out = await _renderTemplateForTest(
+      { template: 'password-reset', to: 'someone@example.test', props: CASES['password-reset'] },
+      { brand: OTHER_BRAND }
+    );
+    expect(out.html).not.toContain('email-logo.png');
+  });
 });

@@ -28,6 +28,8 @@
 // resolved the same way and for the same reason — see that file's header for the
 // decision that closed it (piggles/docs/migration B5.1).
 
+import { resolveEmailLogo, type BrandEmailLogo } from './email-logo';
+
 export {
   PLAIN_EMAIL_PALETTE,
   resolveEmailPalette,
@@ -35,6 +37,7 @@ export {
   type EmailPaletteInput,
   type ResolvedEmailPalette,
 } from './email-palette';
+export { resolveEmailLogo, type BrandEmailLogo } from './email-logo';
 
 /**
  * The placeholder shared code writes where a product's name belongs.
@@ -234,6 +237,12 @@ export interface PlatformBrandIdentity {
    */
   wordmark: BrandWordmark | null;
   /**
+   * The picture a platform email's masthead shows in place of `name` set as
+   * type — see `./email-logo.ts` for why it is a hosted raster. Null when the
+   * brand has published none; the masthead then sets the name as type.
+   */
+  emailLogo: BrandEmailLogo | null;
+  /**
    * The billing plan a tenant born under this brand is stamped with — an id in
    * `@wizeworksllc/billing`'s plan registry, which decides both the SHAPE of the bill
    * and which Stripe ACCOUNT it is raised in.
@@ -389,6 +398,7 @@ export function platformBrandIdentity(brand?: string | null): PlatformBrandIdent
     accentHex: readEnv(varName(key, 'BRAND_ACCENT')),
     creditUrl: readEnv(varName(key, 'CREDIT_URL')),
     wordmark: readWordmark(varName(key, 'BRAND_WORDMARK')),
+    emailLogo: resolveEmailLogo(key),
     siteUrl: readEnv(varName(key, 'BRAND_URL')),
     fromEmail: readEnv(varName(key, 'EMAIL_FROM')),
     accentChars: readAccentChars(varName(key, 'BRAND_ACCENT_CHARS'), name),

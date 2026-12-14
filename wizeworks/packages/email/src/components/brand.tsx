@@ -4,6 +4,7 @@ import {
   platformBrandIdentity,
   resolveEmailPalette,
   PLAIN_EMAIL_PALETTE,
+  type BrandEmailLogo,
   type EmailPalette,
 } from '@wizeworksllc/brand-core';
 import { fontFamily } from './tokens';
@@ -126,6 +127,9 @@ export interface BrandTokens {
      * wrong palette that renders perfectly is harder to notice than a plain one.
      */
     palette?: EmailPalette;
+    /** The masthead picture (`<BRAND>_EMAIL_LOGO`), drawn for the dark masthead
+     *  band. Null/absent → the masthead sets `name` as type. */
+    logo?: BrandEmailLogo | null;
   };
   /** The site's social links, rendered as self-contained badges in the footer.
    *  Platform is a free string here; the footer maps it to silica's supported
@@ -233,6 +237,7 @@ function currentProcessIdentity(): PlatformIdentity {
       // than one that renders a guess. The overlay supplies it (email-worker
       // catches that throw); this floor does not invent one.
       palette: currentProcessPalette(),
+      logo: id.emailLogo,
     };
     processIdentities.set(brand, processIdentity);
   }

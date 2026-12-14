@@ -260,6 +260,7 @@ export function PlatformEmailLayout({
             <Row>
               <Column style={{ verticalAlign: 'middle' }}>
                 <PlatformWordmark
+                  useLogo
                   inkColor={p.inkContent}
                   accentColor={p.accent}
                   style={{
