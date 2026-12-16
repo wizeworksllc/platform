@@ -161,13 +161,14 @@ const PLATFORM_HOSTNAMES = new Set<string>([
   'www.wizelens.dev',
   // ── ItsaDemo! ────────────────────────────────────────────────────────────
   // Scripted browser demos, from wizeworksllc/itsademo in the `itsademo`
-  // namespace. The apex is the marketing site, `app.` is the API and hosted
+  // namespace. The apex is the marketing site, `studio.` is the API and hosted
   // Studio, `mcp.` is its MCP server. `www.` only 301s to the apex but
-  // terminates TLS to do it. All four `import tls_policy` in the Caddyfile, so a
+  // terminates TLS to do it. All five `import tls_policy` in the Caddyfile, so a
   // name missing here gets no certificate and Cloudflare answers 525 for it.
   'itsademo.app',
   'www.itsademo.app',
-  'app.itsademo.app',
+  'app.itsademo.app', // 301 to studio. (Studio's first name, kept as a redirect.)
+  'studio.itsademo.app',
   'mcp.itsademo.app',
   // ── Piggles ──────────────────────────────────────────────────────────────
   // The sister brand's three surfaces + its api-rest hostname. They are PLATFORM
