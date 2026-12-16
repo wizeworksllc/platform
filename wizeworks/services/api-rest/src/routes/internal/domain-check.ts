@@ -159,6 +159,16 @@ const PLATFORM_HOSTNAMES = new Set<string>([
   'mcp.wizelens.com',
   'wizelens.dev',
   'www.wizelens.dev',
+  // ── ItsaDemo! ────────────────────────────────────────────────────────────
+  // Scripted browser demos, from wizeworksllc/itsademo in the `itsademo`
+  // namespace. The apex is the marketing site, `app.` is the API and hosted
+  // Studio, `mcp.` is its MCP server. `www.` only 301s to the apex but
+  // terminates TLS to do it. All four `import tls_policy` in the Caddyfile, so a
+  // name missing here gets no certificate and Cloudflare answers 525 for it.
+  'itsademo.app',
+  'www.itsademo.app',
+  'app.itsademo.app',
+  'mcp.itsademo.app',
   // ── Piggles ──────────────────────────────────────────────────────────────
   // The sister brand's three surfaces + its api-rest hostname. They are PLATFORM
   // hosts, not tenant sites, so `isHostAuthorized` below cannot vouch for them —
