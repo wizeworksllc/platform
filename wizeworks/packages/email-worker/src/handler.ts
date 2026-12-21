@@ -120,6 +120,7 @@ function platformOverlay(identity: PlatformBrandIdentity, palette: EmailPalette)
     billingEmail: identity.billingEmail,
     appUrl: consoleOrigin(identity.key),
     palette,
+    logo: identity.emailLogo,
   };
 }
 

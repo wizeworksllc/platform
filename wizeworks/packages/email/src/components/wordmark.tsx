@@ -27,17 +27,36 @@ export type WordmarkTreatment = 'lockup' | 'logo' | 'name';
  * platform masthead and the tenant frame's own fallback — so an email from
  * either one carried one company's mark whoever it was going to. One component
  * now, because two copies of a brand mark is two places to leak from.
+ *
+ * `useLogo` → the brand's masthead PICTURE (`platform.logo`) when it has one.
+ * Only the platform masthead passes it: the picture is drawn for that dark band,
+ * and on the tenant frame's light paper it would be white on white. The name is
+ * the image's alt text, styled like the type, so a client that blocks images
+ * still shows the product's name in the same place.
  */
 export function PlatformWordmark({
   inkColor,
   accentColor,
   style,
+  useLogo = false,
 }: {
   inkColor: string;
   accentColor: string;
   style: React.CSSProperties;
+  useLogo?: boolean;
 }) {
-  const { name, accentChars = 0 } = usePlatform();
+  const { name, accentChars = 0, logo } = usePlatform();
+  if (useLogo && logo) {
+    return (
+      <Img
+        src={logo.url}
+        alt={name}
+        width={logo.width}
+        height={logo.height}
+        style={{ ...style, color: inkColor, display: 'block', border: 0, outline: 'none' }}
+      />
+    );
+  }
   const split = Math.min(Math.max(accentChars, 0), name.length);
   const stem = split > 0 ? name.slice(0, name.length - split) : name;
   const tail = split > 0 ? name.slice(name.length - split) : '';
